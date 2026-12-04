@@ -19,6 +19,11 @@
 --   order_status が confirmed / temporary（＝キャンセル以外）
 --   かつ payment_status = 'paid'（＝決済済み）
 -- 当日店頭の現地払いで未決済のものは入りません。②で別に出します。
+--
+-- **2026-11-08 12:00（日本時間）以降に絞っています。** それ以前の注文は
+-- 2026-12-04 時点で38件すべてがキャンセル済みで、有効な売上は1件もありません
+-- （公開前の試し注文と見られます）。絞らないとキャンセル済みの試し分が
+-- ②の集計に紛れて、本番の数字と見分けがつかなくなります。
 
 -- ① 本題：区分ごとの件数・売上・構成比・税抜・消費税と、その合計
 WITH calc AS (
@@ -32,6 +37,7 @@ WITH calc AS (
   FROM orders o
   WHERE o.order_status IN ('confirmed', 'temporary')
     AND o.payment_status = 'paid'
+    AND o.created_at >= '2026-11-08 12:00:00+09'::timestamptz
 )
 SELECT
   -- GROUPING で合計行を見分けます。CASE だけだと、合計行（style が NULL）が
@@ -57,12 +63,16 @@ ORDER BY grouping(style), style;
 
 -- ② 取りこぼしの確認：決済済み以外がどれだけあるか
 --    現地払いの未決済が残っていれば、①の合計はその分だけ実売より小さい
+--    キャンセル済みなのに決済済みのままのものも、ここで見えます。返金は
+--    Square の管理画面での手作業なので、アプリ側は 'paid' のまま残ります。
 SELECT
+  CASE WHEN o.created_at >= '2026-11-08 12:00:00+09'::timestamptz
+       THEN 'A: 11/8 12:00 以降' ELSE 'B: それ以前' END AS 範囲,
   o.order_status::text     AS 注文状態,
   o.payment_status::text   AS 決済状態,
   o.source::text           AS 経路,
   count(*)::int            AS 件数,
   sum(o.total_amount)::int AS 金額_税込
 FROM orders o
-GROUP BY 1, 2, 3
-ORDER BY 1, 2, 3;
+GROUP BY 1, 2, 3, 4
+ORDER BY 1, 2, 3, 4;
